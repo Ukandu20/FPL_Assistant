@@ -1,0 +1,16 @@
+{
+  "seasons": ["2023-2024", "2024-2025", "2025-2026", "2026-2027"],
+  "registry_root": "data/processed/registry/fixtures",
+  "understat_root": "data/processed/understat/ENG-Premier League",
+  "whoscored_root": "data/processed/whoscored/ENG-Premier League",
+  "fpl_root": "data/processed/fpl/ENG-Premier League",
+  "output_root": "data/models/goals_assists/v2.0",
+  "history_halflife_days": 365,
+  "finishing_prior_xg": 10,
+  "penalty_prior_attempts": 10,
+  "result_availability_delay_days": 2,
+  "poisson_alpha": 1.0,
+  "acceptance": {"minimum_relative_deviance_improvement": 0.01, "maximum_brier_deterioration": 0.002},
+  "bootstrap_iterations": 200,
+  "random_seed": 42
+}

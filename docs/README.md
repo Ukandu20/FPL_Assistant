@@ -15,6 +15,7 @@ inputs to replace deliberately, not automatically current values.
 | [Provider integration reference](FBREF_PIPELINE.md) | Optional FBref, WhoScored troubleshooting, provider cleaning and integration |
 | [Eligibility and DNP reconstruction](FPL_ELIGIBILITY_BACKFILL.md) | Observed versus expanded calendars and timestamp safety |
 | [Expected-minutes V2 operations](FPL_EXPECTED_MINUTES_V2.md) | Audit, training, forecasting, shadow comparison, and acceptance |
+| [Goals/assists V2 operations](FPL_GOALS_ASSISTS_V2.md) | Provider-label audits, exposure-aware training, fixture/horizon outputs, validation limits |
 | [Archetypes V1](FPL_ARCHETYPE_V1.md) | Versioned archetype publication and validation |
 | [Player production profiles](PLAYER_PROFILES.md) | Legacy season-profile publication, distinct from V1 archetypes |
 
@@ -32,6 +33,7 @@ approve forecasts for production.
 | [Archetype decision workbook](FPL_player_archetype_implementation_decision_template.md) | Supporting choices; subordinate to catalogue despite legacy filename |
 | [Archetype sample output](FPL_ARCHETYPE_V1_SAMPLE_OUTPUT.json) | Four synthetic example records, not predictions |
 | [Hardened minutes V2 contract](FPL_expected_minutes_V2_implementation_contract_HARDENED.md) | Governing V2.0 specification |
+| [Goals/assists V2 contract](FPL_goals_assists_v2_design_contract.md) | Governing attacking-model design; performance requires validation |
 | [Earlier minutes design](FPL_expected_minutes_model_v2_design.md) | Historical proposal; superseded by hardened contract |
 | [Earlier completed minutes decisions](FPL_expected_minutes_V2_implementation_decision_contract_completed.md) | Superseded defaults snapshot; retained decision history |
 | [Player Signal Profile design](FPL_PLAYER_SIGNAL_PROFILE_DESIGN.md) | Design record with unresolved decisions; some UI already implemented |

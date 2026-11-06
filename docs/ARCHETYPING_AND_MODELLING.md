@@ -268,6 +268,13 @@ $firstTestGw = 26
 
 ### Goals and assists
 
+The independent V2 implementation follows the
+[goals/assists design contract](FPL_goals_assists_v2_design_contract.md).
+Use the [V2 operations reference](FPL_GOALS_ASSISTS_V2.md) for audited provider
+labels, chronological experiments, Minutes V2 state mixing, and horizon outputs.
+The commands below are the legacy model path; V2 artifacts are not silently
+substituted into the legacy points combination.
+
 ```powershell
 python -m fpl_assistant.models.goals_assists_model_builder `
   --seasons $historySeasons `
