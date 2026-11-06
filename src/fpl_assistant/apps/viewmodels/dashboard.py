@@ -420,6 +420,17 @@ def archetype_changes(
     return output.merge(names, on="player_id", how="left", validate="many_to_one")
 
 
+def _identified_player_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """Keep unambiguous identities; never join unrelated missing-ID rows."""
+    if frame.empty or "player_id" not in frame:
+        return frame.iloc[:0].copy()
+    result = frame.copy()
+    result["player_id"] = result["player_id"].astype("string").str.strip()
+    valid = result["player_id"].notna() & ~result["player_id"].str.lower().isin(["", "nan", "none", "<na>"])
+    result = result.loc[valid].drop_duplicates()
+    return result.loc[~result["player_id"].duplicated(keep=False)].copy()
+
+
 def enrich_current_players(
     current: pd.DataFrame,
     previous: pd.DataFrame,
@@ -428,8 +439,9 @@ def enrich_current_players(
     """Attach historical baselines and active archetype summaries to a roster."""
     if current.empty or "player_id" not in current:
         return pd.DataFrame()
-    output = current.copy()
-    output["player_id"] = output["player_id"].astype("string")
+    output = _identified_player_rows(current)
+    omitted_current = len(current) - len(output)
+    omitted_previous = 0
     if not previous.empty and "player_id" in previous:
         baseline_columns = [
             column
@@ -439,9 +451,9 @@ def enrich_current_players(
             ]
             if column in previous
         ]
-        baseline = previous[baseline_columns].copy()
-        baseline["player_id"] = baseline["player_id"].astype("string")
-        baseline = baseline.drop_duplicates("player_id", keep="last").rename(
+        baseline = _identified_player_rows(previous[baseline_columns])
+        omitted_previous = len(previous) - len(baseline)
+        baseline = baseline.rename(
             columns={column: f"baseline_{column}" for column in baseline_columns if column != "player_id"}
         )
         output = output.merge(baseline, on="player_id", how="left", validate="one_to_one")
@@ -449,6 +461,7 @@ def enrich_current_players(
     if not wide.empty:
         wide["player_id"] = wide["player_id"].astype("string")
         output = output.merge(wide, on="player_id", how="left", validate="one_to_one")
+    output.attrs["identity_coverage"] = {"current": omitted_current, "previous": omitted_previous}
     return output
 
 

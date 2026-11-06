@@ -199,6 +199,7 @@ def main() -> None:
     previous_players = season_players(league, previous_season) if previous_season else pd.DataFrame()
     archetype_data, _ = archetypes(season)
     enriched = enrich_current_players(players, previous_players, archetype_data)
+    fpl_ui.identity_coverage_notice(enriched)
     enriched_team = enriched.loc[enriched["team"].astype(str).eq(team)].copy()
 
     raw_team_data = raw_teams(league, season)
@@ -246,7 +247,11 @@ def main() -> None:
     all_fixture_rows = upcoming_fixture_rows(
         fixture_rows(raw_fixtures(league, season), raw_team_data)
     )
-    team_numeric = pd.to_numeric(enriched_team.get("fpl_team_numeric_id"), errors="coerce").dropna()
+    team_numeric = pd.to_numeric(
+        enriched_team.get("fpl_team_numeric_id", pd.Series(dtype="float64")), errors="coerce"
+    ).dropna()
+    if team_numeric.empty and not team_row.empty:
+        team_numeric = pd.to_numeric(team_row.get("id", pd.Series(dtype="float64")), errors="coerce").dropna()
     team_fixtures = (
         all_fixture_rows.loc[all_fixture_rows["team_numeric_id"].eq(team_numeric.iloc[0])].head(5)
         if not all_fixture_rows.empty and not team_numeric.empty else pd.DataFrame()
@@ -307,7 +312,7 @@ def main() -> None:
             column_config={"Share": st.column_config.NumberColumn(format="%.0f%%")},
         )
 
-    player_table = build_team_player_table(players, gameweeks, team, recent_rounds=recent_rounds)
+    player_table = build_team_player_table(enriched, gameweeks, team, recent_rounds=recent_rounds)
     if player_table.empty:
         empty_state("No players", "No players were found for this team.")
         return

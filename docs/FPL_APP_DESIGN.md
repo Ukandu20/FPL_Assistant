@@ -40,6 +40,9 @@ The registered pages are:
   their appearance or minute denominator and never use a hidden prior-season
   fallback.
 - Low-confidence archetype labels are visually muted but not silently hidden.
+- Missing or conflicting roster identities are excluded from player joins with
+  a visible coverage warning. Conflicting canonical records are not resolved by
+  arbitrarily selecting one row.
 - Team performance and set-piece baselines identify their evidence season.
 
 ## Shared state

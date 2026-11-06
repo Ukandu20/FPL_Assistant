@@ -139,6 +139,17 @@ def test_current_roster_is_enriched_with_baseline_and_unique_family_columns() ->
     assert result.loc[result.player_id.eq("p2"), "Usage"].iloc[0] == "Rotation Risk"
 
 
+def test_enrichment_excludes_unresolved_and_conflicting_identities_with_coverage():
+    current = pd.DataFrame({"player_id": [None, None, "", "ok", "conflict", "conflict"],
+                            "name": ["Unknown A", "Unknown B", "Unknown C", "Known", "A", "B"]})
+    previous = pd.DataFrame({"player_id": [None, None, "ok", "conflict", "conflict"],
+                             "total_points": [100, 200, 20, 30, 40]})
+    result = enrich_current_players(current, previous, pd.DataFrame())
+    assert result.player_id.tolist() == ["ok"]
+    assert result.baseline_total_points.tolist() == [20]
+    assert result.attrs["identity_coverage"] == {"current": 5, "previous": 4}
+
+
 def test_watchlists_distinguish_historical_and_forecast_evidence() -> None:
     players = pd.DataFrame(
         {

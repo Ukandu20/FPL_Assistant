@@ -206,6 +206,7 @@ def main() -> None:
         )
 
     enriched = enrich_current_players(current, previous, archetype_data)
+    fpl_ui.identity_coverage_notice(enriched)
     result_limit = len(enriched) if row_limit is None else row_limit
     watchlist = (
         forecast_watchlist(enriched, forecast_data, limit=result_limit)

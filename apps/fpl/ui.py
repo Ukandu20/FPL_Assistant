@@ -23,6 +23,18 @@ COLORS = {
     "surface": "#F8FAFC",
 }
 
+
+def identity_coverage_notice(players: pd.DataFrame) -> None:
+    coverage = players.attrs.get("identity_coverage", {})
+    parts = []
+    if coverage.get("current"):
+        parts.append(f"{coverage['current']} selected-season roster rows")
+    if coverage.get("previous"):
+        parts.append(f"{coverage['previous']} previous-season baseline rows")
+    if parts:
+        st.warning("Player identity coverage: excluded " + " and ".join(parts)
+                   + " with missing, repeated, or conflicting identities. Identified players remain available.")
+
 POSITION_COLORS = {
     "GKP": "#2563EB",
     "GK": "#2563EB",
