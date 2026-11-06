@@ -11,17 +11,116 @@ Continue with [Archetyping and modelling](ARCHETYPING_AND_MODELLING.md) for
 post-processing methodology, archetype publication, model training, forecasting,
 and validation.
 
+After the weekly data refresh, use the
+[weekly archetype and forecast runner](ARCHETYPING_AND_MODELLING.md#weekly-archetype-and-forecast-refresh)
+to refresh archetypes, Minutes V2, and Goals/Assists V2 with selected trained models.
+
 Examples target `ENG-Premier League`, season `2026-2027`. Understat uses `EPL`
 and start year `2026`; WhoScored stores this season in raw folder `2627`.
 Change these together for another season. Keep existing canonical registries,
 team mappings, and reviewed overrides: this is a pipeline for the configured
 repository, not a replacement for initial identity curation.
 
-Use one PowerShell session in `C:\dev\FPL_Assistant`. Run each block separately
-and stop to investigate a failed command before continuing. Do not paste `>>`
-prompts. Continuation backticks must be the final character on their lines.
+Use the weekly runner below for a routine active-season refresh. For manual
+execution, use one PowerShell session in `C:\dev\FPL_Assistant`, run each block
+separately, and investigate a failed command before continuing. Do not paste
+`>>` prompts. Continuation backticks must be the final character on their lines.
 Cleaning and registry publication must run sequentially because they share
 identity registries. Applications and models consume processed data.
+
+## Weekly refresh with one command
+
+With the project Python environment and scraping dependencies installed, run:
+
+```powershell
+python -m fpl_assistant.pipelines.weekly_refresh --season "2026-2027"
+```
+
+This runs FPL acquisition and roster publication, fixture bootstrap **only when
+the calendar is absent**, FPL gameweek cleaning, WhoScored schedule/events and
+cleaning, Understat acquisition/cleaning, FPL metric enrichment, prices, master,
+enriched fixtures, match IDs, team form, observed
+player calendar, eligibility backfill, player form, and final assurance.
+The normal stages remain sequential and stop on failure. A shared lock prevents
+two runner invocations from writing registries concurrently; do not run manual
+cleaners alongside the runner.
+
+ClubElo acquisition and cleaning are temporarily paused in the weekly runner.
+Existing checkpoints resume past those stages and retain successful upstream
+work. The manual ClubElo commands in stage 14 remain available.
+
+The runner uses the invoking Python interpreter, resolves paths from the project
+root, configures UTF-8, and sets the persistent soccerdata cache to
+`data/_soccerdata`. WhoScored uses the documented soccerdata event backend:
+cached completed-match payloads are reused, missing payloads are fetched, and
+season aggregates are regenerated. It deliberately avoids `--skip-existing`,
+which could preserve stale aggregates. Mutable schedules, Understat season data,
+and FPL data are refreshed. This automates the runbook; it
+does not make FPL's per-player downloads incremental or parallelize cleaners.
+
+WhoScored's legacy scraper can exit zero after writing schema-only outputs.
+The runner additionally requires events, match info, lineups, and team/player
+statistics to cover every match selected by the scraper's completed-match rule
+before proceeding to cleaning. Final assurance remains mandatory.
+
+Useful commands:
+
+```powershell
+# Preview commands without downloading or changing files; also lists stage names.
+python -m fpl_assistant.pipelines.weekly_refresh --season "2026-2027" --dry-run
+
+# After fixing a failure, reuse the successful prefix of the saved run.
+python -m fpl_assistant.pipelines.weekly_refresh --season "2026-2027" --resume
+
+# Rebuild from existing raw inputs, skipping all provider downloads.
+python -m fpl_assistant.pipelines.weekly_refresh --season "2026-2027" --processing-only
+
+# Rebuild player form and run assurance, using validated existing calendars.
+python -m fpl_assistant.pipelines.weekly_refresh --season "2026-2027" --from-stage player-form
+```
+
+Resume with the same options as the failed run (for example,
+`--processing-only --resume`); `--from-stage` and `--resume` are mutually exclusive.
+A run started with `--from-stage` remembers that starting point when resumed.
+Resume trusts previously successful stages: if you changed their inputs or
+code, start a fresh run or use `--from-stage` at the earliest affected stage.
+Omit `--resume` for each new weekly refresh; resuming a completed run does no work.
+
+The latest checkpoint and stage timings are stored in
+`data/meta/weekly_refresh/<SEASON>-full.json` (or `-processing.json`). Each run
+has a separate log directory beneath `data/meta/weekly_refresh/`; stage output
+also streams to the terminal. Failure returns a nonzero process exit code.
+An interrupted stage reruns in full; successful preceding stages are reused.
+After a machine/process crash, a stale `refresh.lock` may remain: verify that
+the previous refresh has stopped before removing it. Updates happen stage by
+stage, so a failed run may have already refreshed some outputs.
+
+WhoScored events use a visible browser by default, matching the manual runbook.
+Add `--headless` to hide it. Add `--include-previews` only when preview acquisition
+is needed; a requested preview failure stops the run. FBref acquisition,
+cleaning, quarantine, and validation remain the separate optional stage 8 below.
+Existing valid FBref outputs can still be consumed by downstream commands.
+The optional materialized FDR view and the full pytest suite are not part of
+the weekly runner. Run tests when changing code; assurance checks each refresh.
+
+This runner targets active Premier League seasons with completed matches and
+existing reviewed identity configuration. For preseason, use the subset at the
+end of this document. The `--clubelo-date` option has no effect while ClubElo
+stages are paused. Current FPL acquisition is intended for the active
+season; use archived raw inputs with `--processing-only` for historical builds.
+
+For Windows Task Scheduler, create a weekly task using the full path to the
+project environment's `python.exe` as **Program/script**, this argument string,
+and `C:\dev\FPL_Assistant` as **Start in**:
+
+```text
+-m fpl_assistant.pipelines.weekly_refresh --season 2026-2027 --headless
+```
+
+Use a fresh run for the regular schedule, and use `--resume` manually after
+investigating a failure. Provider blocks and unresolved identities still need
+attention; check the task exit code and saved logs. No scheduled task is created
+by the runner itself.
 
 ## Execution order
 
