@@ -184,6 +184,25 @@ def test_versioned_snapshot_is_deterministic_and_immutable(tmp_path: Path) -> No
     assert not (legacy_target / "archetypes.parquet").exists()
 
 
+def test_snapshot_reuses_verified_bytes_for_rounding_boundary_drift(tmp_path: Path) -> None:
+    values = pd.DataFrame({"team_id": ["a"], "attack": [0.247012556809]})
+    kwargs = dict(output_root=tmp_path, snapshot_date="2026-05-01T00:00:00Z", model_version="1.0.0")
+    target = persist_snapshot(pd.DataFrame(), values, **kwargs)
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in target.iterdir()}
+    drift = values.copy()
+    drift.loc[0, "attack"] = 0.247012556808
+    assert persist_snapshot(pd.DataFrame(), drift, **kwargs) == target
+    assert {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in target.iterdir()} == before
+    changed = values.copy()
+    changed.loc[0, "attack"] += 1e-8
+    with pytest.raises(FileExistsError):
+        persist_snapshot(pd.DataFrame(), changed, **kwargs)
+    # Numerical equivalence must not hide corrupt representations.
+    (target / "team_ratings.csv").write_text("corrupt\n")
+    with pytest.raises(FileExistsError):
+        persist_snapshot(pd.DataFrame(), drift, **kwargs)
+
+
 def test_pipeline_adds_own_and_opponent_pre_match_context_to_evidence() -> None:
     observations = _observations()
     observations["opponent_id"] = "opponent"

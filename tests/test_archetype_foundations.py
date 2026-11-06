@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pandas as pd
 import pytest
@@ -301,6 +305,32 @@ def test_team_ratings_are_immutable_pre_match_and_identifiable() -> None:
     assert second_a["overall_elo_pre_match"] > 1500
     assert second_a["attack_rating_pre_match"] > 0
     assert math.isfinite(second_a["defence_rating_pre_match"])
+
+
+def test_team_ratings_repeat_across_process_hash_seeds(tmp_path) -> None:
+    teams = ["ars", "che", "liv", "mci", "new", "tot"]
+    rows = []
+    for index in range(60):
+        rows.append({
+            "match_id": f"m{index:03d}", "season": "2024-2025" if index < 30 else "2025-2026",
+            "kickoff_utc": (pd.Timestamp("2025-01-01", tz="UTC") + pd.Timedelta(days=index * 5)).isoformat(),
+            "home_team_id": teams[index % 6], "away_team_id": teams[(index + 1) % 6],
+            "home_goals": index % 4, "away_goals": index % 3,
+            "home_xg": 0.3 + (index % 7) / 3, "away_xg": 0.2 + (index % 5) / 4,
+        })
+    path = tmp_path / "matches.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    script = (
+        "import sys,pandas as pd; "
+        "from fpl_assistant.archetypes.team_ratings import build_pre_match_ratings; "
+        "print(build_pre_match_ratings(pd.read_csv(sys.argv[1])).to_csv(index=False,float_format='%.17g'),end='')"
+    )
+    results = []
+    for seed in ("1", "2"):
+        env = dict(os.environ, PYTHONHASHSEED=seed,
+                   PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+        results.append(subprocess.check_output([sys.executable, "-c", script, str(path)], env=env))
+    assert results[0] == results[1]
 
 
 def test_team_league_baselines_do_not_use_future_matches() -> None:

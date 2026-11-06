@@ -35,7 +35,7 @@ def regress_for_new_season(
 ) -> dict[str, TeamRating]:
     promoted = set(promoted_teams)
     result: dict[str, TeamRating] = {}
-    for team_id, rating in ratings.items():
+    for team_id, rating in sorted(ratings.items()):
         if team_id in promoted:
             result[team_id] = TeamRating()
         else:
@@ -107,8 +107,9 @@ def _loss_gradient_hessian(
 def _center_identifiable(ratings: Mapping[str, TeamRating]) -> None:
     if not ratings:
         return
-    attack_mean = float(np.mean([rating.attack for rating in ratings.values()]))
-    defence_mean = float(np.mean([rating.defence for rating in ratings.values()]))
+    ordered = [ratings[team_id] for team_id in sorted(ratings)]
+    attack_mean = float(np.mean([rating.attack for rating in ordered]))
+    defence_mean = float(np.mean([rating.defence for rating in ordered]))
     for rating in ratings.values():
         rating.attack -= attack_mean
         rating.defence -= defence_mean
@@ -219,10 +220,10 @@ def build_pre_match_ratings(
     work = work.sort_values(["kickoff_utc", "match_id"], kind="stable")
     ratings = {
         str(team): TeamRating(value.elo, value.attack, value.defence)
-        for team, value in (initial_ratings or {}).items()
+        for team, value in sorted((initial_ratings or {}).items())
     }
     team_ids = set(work["home_team_id"].astype(str)) | set(work["away_team_id"].astype(str))
-    for team_id in team_ids:
+    for team_id in sorted(team_ids):
         ratings.setdefault(team_id, TeamRating())
 
     xg_total = initial_league_xg * baseline_prior_team_matches
@@ -250,9 +251,9 @@ def build_pre_match_ratings(
                 )
                 ratings = {
                     team_id: regressed.get(team_id, TeamRating())
-                    for team_id in current_teams
+                    for team_id in sorted(current_teams)
                 }
-                established = [ratings[team_id] for team_id in current_teams - promoted]
+                established = [ratings[team_id] for team_id in sorted(current_teams - promoted)]
                 if established:
                     attack_shift = sum(item.attack for item in established) / len(established)
                     defence_shift = sum(item.defence for item in established) / len(established)
@@ -260,7 +261,7 @@ def build_pre_match_ratings(
                         item.attack -= attack_shift
                         item.defence -= defence_shift
             else:
-                for team_id in current_teams:
+                for team_id in sorted(current_teams):
                     ratings.setdefault(team_id, TeamRating())
             previous_season_teams = current_teams
             active_season = season

@@ -120,6 +120,12 @@ python -m fpl_assistant.archetypes.publish_cli `
 The publisher discovers joinable evidence seasons, constructs the provider join,
 selects an earlier snapshot for transitions, and writes immutable snapshots:
 
+Repeated publication at the same cutoff reuses the existing snapshot when its
+contents match. Team-rating calculations use a stable team order across Python
+processes. For older snapshots, numeric drift of at most `2e-12` is accepted
+only when schema and metadata match and every stored artifact passes its manifest
+hash check; existing files remain unchanged. Material changes require a new cutoff.
+
 ```text
 data/processed/archetypes/model_version=<version>/snapshot=<timestamp>/
   archetypes.jsonl

@@ -51,6 +51,34 @@ def _stable_frame(frame: pd.DataFrame) -> pd.DataFrame:
     return stable
 
 
+def _equivalent_snapshot(target: Path, candidate: dict, artifacts: Mapping[str, bytes]) -> bool:
+    """Reuse verified immutable bytes when only insignificant float drift differs."""
+    try:
+        existing = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
+        # Keep schema, table population, cutoff and version checks exact.
+        if {k: v for k, v in existing.items() if k != "artifacts"} != {
+            k: v for k, v in candidate.items() if k != "artifacts"
+        }:
+            return False
+        if existing["artifacts"].keys() != candidate["artifacts"].keys():
+            return False
+        for name, digest in existing["artifacts"].items():
+            if hashlib.sha256((target / name).read_bytes()).hexdigest() != digest:
+                return False
+        for name in candidate["artifacts"]:
+            if not name.endswith(".parquet"):
+                continue
+            if existing["artifacts"][name] == candidate["artifacts"][name]:
+                continue
+            pd.testing.assert_frame_equal(
+                pd.read_parquet(target / name), pd.read_parquet(BytesIO(artifacts[name])),
+                check_exact=False, rtol=0, atol=2e-12,
+            )
+        return True
+    except (OSError, ValueError, KeyError, AssertionError):
+        return False
+
+
 def persist_snapshot(
     archetypes: pd.DataFrame,
     team_ratings: pd.DataFrame,
@@ -175,6 +203,8 @@ def persist_snapshot(
     # Compare the manifest first so a legacy JSONL-only snapshot cannot be
     # silently augmented, which would violate the snapshot's immutability.
     if manifest_path.exists() and manifest_path.read_bytes() != manifest_bytes:
+        if _equivalent_snapshot(target, manifest, artifacts):
+            return target
         raise FileExistsError(f"Immutable archetype manifest would be overwritten: {manifest_path}")
 
     for name, content in artifacts.items():
