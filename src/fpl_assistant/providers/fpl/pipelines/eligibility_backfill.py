@@ -249,6 +249,13 @@ def _resolve_and_publish_historical_identities(
     identities = pd.DataFrame(identity_rows)
     if identities["element"].duplicated().any() or identities["fpl_code"].duplicated().any():
         raise ValueError(f"{season}: raw FPL roster has duplicate element/code identities")
+    collisions = identities[identities["player_id"].duplicated(keep=False)]
+    if not collisions.empty:
+        raise ValueError(
+            f"{season}: multiple FPL codes resolve to the same canonical player; "
+            f"repair provider bridges or overrides before publication: "
+            f"{collisions[['element', 'fpl_code', 'player_id', 'raw_player_name']].to_dict('records')}"
+        )
     element_map = identities.set_index("element")
     fpl = fpl.copy()
     fpl["player_id"] = fpl["element"].astype(str).map(element_map["player_id"])
@@ -1035,7 +1042,8 @@ def process_season(
     roster_path = processed_fpl_root / season / "season" / "cleaned_players.csv"
     availability: pd.DataFrame | None = None
     if merged_path.is_file():
-        if not roster_path.is_file() or not raw_players_path.is_file():
+        completed_season = fixtures["status"].astype(str).str.lower().isin(FINISHED_STATUSES).all()
+        if not raw_players_path.is_file() or (not completed_season and not roster_path.is_file()):
             raise FileNotFoundError(
                 f"{season}: in-season publication requires merged_gws.csv plus a cleaned/raw live roster"
             )
@@ -1047,22 +1055,27 @@ def process_season(
             code_registry=code_registry,
             registry_root=registry_root,
         )
-        source_timestamp = _file_timestamp(raw_players_path)
-        live, live_audit = load_preseason_fpl_universe(
-            season,
-            roster_path=roster_path,
-            fixtures=fixtures,
-            information_timestamp=source_timestamp,
-        )
-        universe, source_audit = combine_inseason_universes(
-            historical, historical_audit, live, live_audit
-        )
-        availability = build_availability_snapshot(
-            season,
-            raw_players_path=raw_players_path,
-            roster_path=roster_path,
-            information_timestamp=source_timestamp,
-        )
+        if completed_season:
+            # Completed historical fixtures use their observed FPL population;
+            # an end-of-season roster cannot reconstruct earlier membership.
+            universe, source_audit = historical, historical_audit
+        else:
+            source_timestamp = _file_timestamp(raw_players_path)
+            live, live_audit = load_preseason_fpl_universe(
+                season,
+                roster_path=roster_path,
+                fixtures=fixtures,
+                information_timestamp=source_timestamp,
+            )
+            universe, source_audit = combine_inseason_universes(
+                historical, historical_audit, live, live_audit
+            )
+            availability = build_availability_snapshot(
+                season,
+                raw_players_path=raw_players_path,
+                roster_path=roster_path,
+                information_timestamp=source_timestamp,
+            )
     else:
         if not roster_path.is_file() or not raw_players_path.is_file():
             raise FileNotFoundError(

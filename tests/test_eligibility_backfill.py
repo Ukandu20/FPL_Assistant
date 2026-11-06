@@ -5,6 +5,9 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
+import pytest
+
+from fpl_assistant.providers.fpl.pipelines import eligibility_backfill as backfill
 
 from fpl_assistant.providers.fpl.pipelines.eligibility_backfill import (
     _resolve_and_publish_historical_identities,
@@ -359,7 +362,43 @@ def test_effective_membership_splits_when_team_fixture_sequence_has_a_gap():
     assert len(eligibility) == 2
 
 
-def test_historical_identity_repair_separates_collided_fpl_elements():
+def test_completed_season_rebuild_uses_historical_population_without_live_roster(tmp_path, monkeypatch):
+    season = "2026-2027"
+    fixture_dir = tmp_path / "fixtures" / season
+    fixture_dir.mkdir(parents=True)
+    _fixtures().to_csv(fixture_dir / "fixture_calendar.csv", index=False)
+    for path in [tmp_path / "fpl" / season / "gws/merged_gws.csv",
+                 tmp_path / "raw" / season / "players_raw.csv"]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("unused\n")
+    historical = pd.DataFrame({"player_id": ["p1"]})
+    source_audit = {"information_timestamp": "2026-01-01T00:00:00Z",
+                    "source": "historical", "timestamp_safe": False}
+    monkeypatch.setattr(backfill, "_global_fpl_code_registry", lambda *a: {})
+    monkeypatch.setattr(backfill, "load_historical_fpl_universe", lambda *a, **k: (historical, source_audit))
+    monkeypatch.setattr(backfill, "load_preseason_fpl_universe", lambda *a, **k: pytest.fail("used a live roster"))
+    monkeypatch.setattr(backfill, "build_availability_snapshot", lambda *a, **k: pytest.fail("used live availability"))
+
+    def expand(*args, **kwargs):
+        assert kwargs["universe"] is historical
+        assert kwargs["timestamp_safe"] is False
+        return historical, {"rows": 1}
+
+    monkeypatch.setattr(backfill, "expand_player_fixture_calendar", expand)
+    monkeypatch.setattr(backfill, "enrich_player_attacking_stats", lambda p, *a: (p, {}))
+    monkeypatch.setattr(backfill, "build_effective_dated_eligibility", lambda *a: historical)
+    result = backfill.process_season(
+        season, processed_fpl_root=tmp_path / "fpl", raw_fpl_root=tmp_path / "raw",
+        fixtures_root=tmp_path / "fixtures", registry_root=tmp_path / "registry",
+        eligibility_root=tmp_path / "eligibility", availability_root=tmp_path / "availability",
+        understat_root=tmp_path / "understat", as_of=pd.Timestamp("2027-06-01", tz="UTC"), force=True,
+    )
+    assert result["source"] == "historical"
+    assert not (tmp_path / "availability").exists()
+
+
+@pytest.mark.parametrize("colliding_bridge", [False, True])
+def test_historical_identity_repair_separates_collided_fpl_elements(colliding_bridge):
     registry = Path(".tmp") / f"eligibility_identity_{uuid.uuid4().hex}"
     (registry / "bridges").mkdir(parents=True)
     for filename in (
@@ -410,6 +449,24 @@ def test_historical_identity_repair_separates_collided_fpl_elements():
             },
         ]
     )
+
+    if colliding_bridge:
+        bridge_path = registry / "bridges" / "player_ids.csv"
+        bridges = pd.read_csv(bridge_path)
+        for code in (1000, 1001):
+            bridges.loc[len(bridges)] = {"entity_type": "player", "provider": "fpl",
+                "provider_id": str(code), "canonical_id": "collision",
+                "review_status": "approved"}
+        bridges.to_csv(bridge_path, index=False)
+        original_bridge = bridge_path.read_bytes()
+        with pytest.raises(ValueError, match="multiple FPL codes"):
+            _resolve_and_publish_historical_identities(
+                "2024-2025", raw_players=raw_players, fpl=fpl,
+                registry_root=registry, code_registry={},
+            )
+        assert (registry / "master_players.json").read_text() == "{}"
+        assert bridge_path.read_bytes() == original_bridge
+        return
 
     repaired, audit = _resolve_and_publish_historical_identities(
         "2024-2025",
