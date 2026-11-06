@@ -45,6 +45,68 @@ Component model training uses historical out-of-sample minutes predictions,
 not the current gameweek forecast. Do training/evaluation when creating a model
 version; routine weekly publication reuses explicitly selected model artifacts.
 
+## Weekly archetype and forecast refresh
+
+After the [weekly data refresh](COMPLETE_DATA_PIPELINE.md#weekly-refresh-with-one-command)
+passes, run the forecast runner with existing trained Minutes V2 and
+Goals/Assists V2 model directories:
+
+```powershell
+$season = "2026-2027"
+$cutoff = Read-Host "Prediction cutoff with timezone (UTC ISO format ending in Z)"
+$gws = Read-Host "Target gameweeks, comma-separated (for example 8,9,10)"
+$minutesModelDir = Read-Host "Selected trained Minutes V2 directory"
+$goalsModelDir = Read-Host "Selected trained Goals/Assists V2 directory"
+
+python -m fpl_assistant.pipelines.weekly_forecast `
+  --season $season `
+  --cutoff $cutoff `
+  --gws $gws `
+  --minutes-model-dir $minutesModelDir `
+  --goals-model-dir $goalsModelDir
+```
+
+This publishes a strict V1 archetype snapshot, forecasts Minutes V2, prepares
+fresh goals/assists evidence, and forecasts Goals/Assists V2 in that order.
+All stages share the same cutoff; both forecasts use the same explicit horizon.
+The runner reuses trained models and leaves training and backtesting separate.
+It does not generate defense, saves, or combined expected points.
+
+Add `--dry-run` to preview commands without writing. After a failure, rerun the
+same command and values with `--resume`; successful preceding stages are reused.
+Use `--from-stage minutes`, `goals-prepare`, or `goals` to deliberately rebuild
+from that stage with existing upstream artifacts. Resume requires unchanged
+model paths, cutoff, horizon, and other command options. If inputs or model
+contents at those paths change, use a fresh run or the earliest affected stage.
+
+Use `--overrides PATH` for real timestamped confirmed absences. The optional
+`--archetype-seasons` list restricts evidence seasons; otherwise the publisher
+discovers joinable seasons. `--minutes-config` and `--goals-config` select
+alternative configuration files. Their registry paths and seasons must cover
+the target season.
+
+Outputs use the earliest selected gameweek as the publication label:
+
+- Minutes: `data/predictions/minutes/v2/<season>/GW08.csv` and metadata sidecar.
+- Goals/assists: `data/predictions/goals_assists/v2.0/<season>/GW08/`, including
+  fixture, gameweek, and horizon CSVs, forecast metadata, and `dataset/` evidence.
+- Archetypes: the versioned, timestamped snapshot described in section 4.
+- Checkpoint: `data/meta/weekly_refresh/<season>-forecast.json`, with stage logs
+  beneath that directory. It is separate from the data-refresh checkpoint and
+  shares the registry lock.
+
+For a horizon of 8,9,10, the `GW08` publication contains all three gameweeks.
+A fresh run for the same first gameweek replaces those forecast files; archive
+them before revising if you need previous cutoffs. The attacking app discovers
+the goals/assists publication in this layout.
+
+The local `oracle_2025_2026` goals model remains an oracle-minutes diagnostic
+with `production_accepted: false`; selecting it does not establish acceptance.
+Goals preparation retains its strict identity checks: conflicting canonical
+registry keys stop publication and require upstream correction (see
+[Goals/Assists V2](FPL_GOALS_ASSISTS_V2.md)). A successful runner invocation
+means the commands completed, not that model acceptance gates passed.
+
 ## 2. Shared setup and cutoff
 
 Use PowerShell from the repository root in the project Python environment:
