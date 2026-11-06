@@ -30,6 +30,12 @@ navigation = st.navigation(
     {
         "Plan": [
             st.Page(
+                APP_ROOT / "pages" / "5_attacking.py",
+                title="Goals & Assists Forecast",
+                icon="⚽",
+                url_path="attacking",
+            ),
+            st.Page(
                 APP_ROOT / "pages" / "4_minutes.py",
                 title="Minutes Forecast",
                 icon="⏱️",

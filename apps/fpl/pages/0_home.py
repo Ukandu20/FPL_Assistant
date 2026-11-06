@@ -21,6 +21,7 @@ from apps.fpl.app_data import (
     season_players,
 )
 from apps.fpl.state import query_value, shortlist, switch_page, update_query
+from apps.fpl.attacking import render_hub_attacking
 from apps.fpl import ui as fpl_ui
 from fpl_assistant.apps.viewmodels import dashboard as dashboard_viewmodels
 
@@ -199,12 +200,7 @@ def main() -> None:
         "unavailable": "Deadline unavailable because no gameweek calendar or kickoff is published.",
     }[deadline_source]
     st.caption(f"Archetype coverage: {covered:,} players. {deadline_note}")
-    if forecast_path is None:
-        st.info(
-            "No current-season expected-points forecast is published. Rankings below are clearly "
-            "labelled as previous-season baselines and will switch to forecasts automatically."
-        )
-
+    render_hub_attacking(season, row_limit)
     enriched = enrich_current_players(current, previous, archetype_data)
     fpl_ui.identity_coverage_notice(enriched)
     result_limit = len(enriched) if row_limit is None else row_limit
@@ -213,7 +209,14 @@ def main() -> None:
         if not forecast_data.empty
         else player_watchlist(enriched, limit=result_limit)
     )
-    watchlist_title = "Decision candidates" if forecast_path else "Preseason watchlist"
+    has_forecast = not forecast_data.empty
+    live_evidence = "Evidence" in watchlist and watchlist["Evidence"].eq("Current season").any()
+    if not has_forecast:
+        basis = "current-season performance" if live_evidence else "previous-season baselines"
+        st.info(f"No selected-season total expected-points forecast is published. Rankings below use {basis}. "
+                "Published minutes and attacking forecasts are separate component estimates.")
+    watchlist_title = ("Decision candidates" if has_forecast else
+                      "Current-season watchlist" if live_evidence else "Preseason watchlist")
     st.markdown(f"### {watchlist_title}")
     if watchlist.empty:
         empty_state("No candidates", "The current roster could not be joined to usable evidence.")
@@ -236,7 +239,7 @@ def main() -> None:
             "Forecast xPts": st.column_config.NumberColumn(format="%.1f"),
             "Forecast value": st.column_config.NumberColumn(format="%.2f"),
         }
-        if forecast_path:
+        if has_forecast:
             captain_column, transfer_column = st.columns(2)
             with captain_column:
                 st.markdown("#### Captain candidates")

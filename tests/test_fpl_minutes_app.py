@@ -36,3 +36,24 @@ def test_double_gameweek_uses_fixture_and_player_identity():
     assert result["pred_minutes"].tolist() == [0, 80, 60]
     assert minutes_table(data)["Cameo %"].tolist() == [10, 20, 30]
     assert len(minutes_table(data)) == 3
+
+
+def test_minutes_page_selects_target_gameweek_and_keeps_double_fixtures(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import apps.fpl.minutes as minutes
+    folder = tmp_path / "2026-2027"
+    folder.mkdir()
+    pd.DataFrame({
+        "season": ["2026-2027"] * 3, "player_id": ["a"] * 3, "player": ["Alice"] * 3,
+        "team": ["ARS"] * 3, "team_id": ["ars"] * 3, "opponent_id": ["liv"] * 3,
+        "pos": ["MID"] * 3, "gw_orig": [6, 6, 7], "pred_exp_minutes": [70, 80, 60],
+    }).to_csv(folder / "GW06.csv", index=False)
+    original = minutes.forecast_files
+    monkeypatch.setattr(minutes, "MINUTES_ROOT", tmp_path)
+    monkeypatch.setattr(minutes, "forecast_files", lambda season: original(season, tmp_path))
+    app = AppTest.from_file(str(Path("apps/fpl/pages/4_minutes.py").resolve()), default_timeout=20).run()
+    assert not app.exception
+    assert app.dataframe[0].value.GW.tolist() == [6, 6]
+    next(x for x in app.selectbox if x.label == "Gameweek").select(7).run()
+    assert not app.exception
+    assert app.dataframe[0].value.GW.tolist() == [7]

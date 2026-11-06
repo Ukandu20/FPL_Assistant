@@ -91,7 +91,7 @@ def render_minutes(data: pd.DataFrame, path: Path | None, *, player_id: str | No
         st.info("No published minutes forecast is available for this selection.")
         return
     st.caption(
-        f"{path.parent.name} · {path.stem} · Minutes v2 · One row per fixture. "
+        f"{path.parent.name} · Publication from {path.stem} · Minutes v2 · One row per fixture. "
         "Expected minutes include overrides; probabilities are model estimates."
     )
     st.dataframe(table, hide_index=True, width="stretch", column_config={

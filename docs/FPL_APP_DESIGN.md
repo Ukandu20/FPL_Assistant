@@ -21,6 +21,25 @@ streamlit run apps/fpl/app.py
 
 The registered pages are:
 
+Published forecasts are also available under **Minutes Forecast** and
+**Goals & Assists Forecast** in the Plan navigation. The attacking page supports
+season/gameweek selection, gameweek totals and fixture rows, team/position/player
+filters, ranking, and CSV download. The Gameweek Hub previews published attacking
+forecasts for its selected season. Provider assists and attacking points proxies
+remain explicitly labelled; these are not total expected FPL points.
+
+Forecast publication and target gameweek are separate selections. Each table,
+ranking, and download is restricted to the selected target gameweek, preserving
+both fixture rows in doubles. The Hub also selects a target gameweek before
+ranking its attacking preview.
+
+Attacking fixture and gameweek files must share one prediction cutoff and, for
+new publications, one forecast run ID. New forecasts are staged together and
+their integrity metadata is promoted last. The app verifies that marker and
+its file hashes; incomplete or mismatched publications display a warning rather
+than combined results. Older publications without run IDs remain readable only
+when their cutoff evidence agrees.
+
 1. **Gameweek Hub** — default decision centre, fixture swings, risks, archetype
    changes, candidates, and shortlist.
 2. **Players** — discovery filters and a four-view Player Card.
@@ -40,10 +59,12 @@ The registered pages are:
   their appearance or minute denominator and never use a hidden prior-season
   fallback.
 - Low-confidence archetype labels are visually muted but not silently hidden.
+- Team performance and set-piece baselines identify their evidence season.
 - Missing or conflicting roster identities are excluded from player joins with
   a visible coverage warning. Conflicting canonical records are not resolved by
   arbitrarily selecting one row.
-- Team performance and set-piece baselines identify their evidence season.
+- A missing total expected-points forecast does not imply preseason: watchlist
+  titles and explanations follow the actual current- or previous-season evidence.
 
 ## Shared state
 

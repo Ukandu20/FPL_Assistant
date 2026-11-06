@@ -4,6 +4,7 @@ import streamlit as st
 
 from apps.fpl.minutes import MINUTES_ROOT, forecast_files, load_minutes, minutes_table, render_minutes
 from apps.fpl.ui import page_header
+from apps.fpl.forecast_selection import select_gameweek
 
 
 def main() -> None:
@@ -17,9 +18,13 @@ def main() -> None:
         return
     left, right = st.columns(2)
     season = left.selectbox("Season", seasons)
-    path = right.selectbox("Gameweek", forecast_files(season), format_func=lambda p: p.stem)
+    path = right.selectbox("Forecast publication", forecast_files(season), format_func=lambda p: f"From {p.stem}")
     data, path = load_minutes(season, path)
     if data.empty:
+        render_minutes(data, path)
+        return
+    data, gw = select_gameweek(data, key=f"minutes_gw_{season}_{path.stem}")
+    if gw is None:
         render_minutes(data, path)
         return
     left, middle, right = st.columns(3)
@@ -39,7 +44,7 @@ def main() -> None:
     filtered = filtered.sort_values("pred_minutes", ascending=False)
     render_minutes(filtered, path)
     st.download_button("Download filtered forecast", minutes_table(filtered).to_csv(index=False),
-                       file_name=f"minutes_{season}_{path.stem}.csv", mime="text/csv")
+                       file_name=f"minutes_{season}_GW{gw:02d}.csv", mime="text/csv")
 
 
 if __name__ == "__main__":
