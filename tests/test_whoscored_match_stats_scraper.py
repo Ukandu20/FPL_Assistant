@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+from types import SimpleNamespace
+from unittest.mock import Mock
 from http.client import RemoteDisconnected
 from pathlib import Path
 
@@ -449,6 +451,50 @@ def test_native_fetch_text_uses_browser_after_remote_disconnect(tmp_path, monkey
 
     url = "https://www.whoscored.com/test"
     assert backend._fetch_text(url, tmp_path / "unused.html") == f"<html>{url}</html>"
+
+
+@pytest.mark.parametrize("browser_path", [None, "C:/custom/chrome.exe"])
+@pytest.mark.parametrize("navigation_fails", [False, True])
+def test_native_browser_uses_managed_driver_and_always_quits(
+    tmp_path, monkeypatch, browser_path, navigation_fails
+):
+    from fpl_assistant.providers.whoscored.scrape import whoscored_native_backend as native
+
+    backend = NativeWhoScoredBackend(
+        competitions={}, cache_dir=tmp_path, path_to_browser=browser_path
+    )
+    options = SimpleNamespace(add_argument=Mock(), binary_location="")
+    manager = Mock()
+    manager.binary_paths.return_value = {
+        "driver_path": "C:/cache/chromedriver.exe",
+        "browser_path": "C:/installed/chrome.exe",
+    }
+    service_factory = Mock()
+    driver = Mock(page_source="<html>schedule</html>")
+    if navigation_fails:
+        driver.get.side_effect = RuntimeError("navigation failed")
+    chrome = Mock(return_value=driver)
+    monkeypatch.setattr(native, "ChromeOptions", lambda: options)
+    monkeypatch.setattr(native, "SeleniumManager", lambda: manager)
+    monkeypatch.setattr(native, "ChromeService", service_factory)
+    monkeypatch.setattr(native, "webdriver", SimpleNamespace(Chrome=chrome))
+
+    url = "https://www.whoscored.com/test"
+    if navigation_fails:
+        with pytest.raises(RuntimeError, match="navigation failed"):
+            backend._fetch_text_with_browser(url)
+    else:
+        assert backend._fetch_text_with_browser(url) == "<html>schedule</html>"
+
+    expected_args = ["--browser", "chrome", "--skip-driver-in-path"]
+    if browser_path:
+        expected_args.extend(["--browser-path", browser_path])
+    manager.binary_paths.assert_called_once_with(expected_args)
+    service_factory.assert_called_once_with(executable_path="C:/cache/chromedriver.exe")
+    chrome.assert_called_once_with(service=service_factory.return_value, options=options)
+    assert options.binary_location == (browser_path or "C:/installed/chrome.exe")
+    driver.get.assert_called_once_with(url)
+    driver.quit.assert_called_once_with()
 
 
 def test_native_fetch_text_uses_browser_for_cloudflare_page(tmp_path, monkeypatch):

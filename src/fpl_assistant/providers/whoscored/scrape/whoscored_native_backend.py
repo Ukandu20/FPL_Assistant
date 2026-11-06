@@ -21,9 +21,13 @@ except ImportError:  # pragma: no cover - optional runtime dependency
 try:  # pragma: no cover - optional runtime dependency
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options as ChromeOptions
+    from selenium.webdriver.chrome.service import Service as ChromeService
+    from selenium.webdriver.common.selenium_manager import SeleniumManager
 except ImportError:  # pragma: no cover - optional runtime dependency
     webdriver = None  # type: ignore[assignment]
     ChromeOptions = None  # type: ignore[assignment]
+    ChromeService = None  # type: ignore[assignment]
+    SeleniumManager = None  # type: ignore[assignment]
 
 
 LOG = logging.getLogger("whoscored.native")
@@ -794,7 +798,16 @@ class NativeWhoScoredBackend:
         options.add_argument("--window-size=1600,1200")
         if self.path_to_browser:
             options.binary_location = self.path_to_browser
-        driver = webdriver.Chrome(options=options)
+        # A bundled driver on PATH (for example SeleniumBase's) can lag behind
+        # Chrome updates. Resolve a matching driver without selecting PATH's copy.
+        manager_args = ["--browser", "chrome", "--skip-driver-in-path"]
+        if self.path_to_browser:
+            manager_args.extend(["--browser-path", self.path_to_browser])
+        paths = SeleniumManager().binary_paths(manager_args)
+        if not self.path_to_browser and paths.get("browser_path"):
+            options.binary_location = paths["browser_path"]
+        service = ChromeService(executable_path=paths["driver_path"])
+        driver = webdriver.Chrome(service=service, options=options)
         try:
             driver.get(url)
             return driver.page_source
