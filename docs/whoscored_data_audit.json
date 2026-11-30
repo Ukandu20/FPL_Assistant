@@ -1,0 +1,142 @@
+{
+  "audited_at_utc": "2026-11-23T19:13:08.906358+00:00",
+  "scope": "All files under data/processed/whoscored; four Premier League seasons.",
+  "files_checked": 238,
+  "file_types": {
+    ".csv": 230,
+    ".parquet": 4,
+    ".json": 4
+  },
+  "processing_version": "1.8.1",
+  "repairs": [
+    "Recover numeric scores from schedule or match-detail score strings.",
+    "Coalesce available match metadata without overwriting existing values.",
+    "Use End/PostGame events to recognize completed fixtures despite stale schedule status.",
+    "Preserve event/player goal totals when fixture scores are unavailable; include opponent own goals.",
+    "Preserve zero scores and fall back for missing/NaN scores in future scraper exports.",
+    "Populate zero assists for event-covered players with no assists.",
+    "Aggregate team man-of-the-match flags from player flags.",
+    "Compute team and season shot distance from sums and counts of valid shot coordinates."
+  ],
+  "registry_repairs": {
+    "corrected_player": "Yunus Konak",
+    "provider_id": "495584",
+    "canonical_id": "cf044c5a",
+    "restored_missing_player_bridges_from_published_identity_audits": 331,
+    "reason": "Preserve previously published identities during historical regeneration; avoid mapping Yunus Konak to Thiago."
+  },
+  "validation": {
+    "relevant_tests_passed": 65,
+    "test_command": "python -m pytest tests/test_whoscored_cleaner.py tests/test_whoscored_match_stats_scraper.py -q",
+    "checks": [
+      "Read every processed CSV, inspect event Parquet null counts and manifest row counts, parse every JSON.",
+      "Check analytical table identity keys for missing values and duplicates at their proper grains.",
+      "Compare exported goals with available plain scorelines in raw match details.",
+      "Check provided match metadata reaches schedule outputs.",
+      "Check computable rates and additive season totals against match rows.",
+      "Check played-player and covered-team core fields for missing values.",
+      "Compare missingness and populated value counts against the pre-repair snapshot.",
+      "Check all eight raw player/team stat exports for null preferred values hiding populated duplicate fallbacks (none found)."
+    ],
+    "unresolved_score_aggregation_or_identity_check_failures": [],
+    "player_csvs_with_nonmissing_team_id": 84,
+    "player_season_csvs_updated_with_team_id": 40,
+    "existing_values_preserved_when_adding_team_id": true
+  },
+  "seasons": [
+    {
+      "season": "2023-2024",
+      "processing_version": "1.8.1",
+      "scheduled_matches": 380,
+      "event_matches": 380,
+      "coverage": "complete",
+      "team_match_rows": 760,
+      "missing_team_goals": 0,
+      "missing_team_assists": 0,
+      "missing_team_clean_sheets": 0
+    },
+    {
+      "season": "2024-2025",
+      "processing_version": "1.8.1",
+      "scheduled_matches": 380,
+      "event_matches": 380,
+      "coverage": "complete",
+      "team_match_rows": 760,
+      "missing_team_goals": 0,
+      "missing_team_assists": 0,
+      "missing_team_clean_sheets": 0
+    },
+    {
+      "season": "2025-2026",
+      "processing_version": "1.8.1",
+      "scheduled_matches": 380,
+      "event_matches": 380,
+      "coverage": "complete",
+      "team_match_rows": 760,
+      "missing_team_goals": 0,
+      "missing_team_assists": 0,
+      "missing_team_clean_sheets": 0
+    },
+    {
+      "season": "2026-2027",
+      "processing_version": "1.8.1",
+      "scheduled_matches": 380,
+      "event_matches": 100,
+      "coverage": "partial",
+      "team_match_rows": 200,
+      "missing_team_goals": 0,
+      "missing_team_assists": 0,
+      "missing_team_clean_sheets": 0
+    }
+  ],
+  "recovered_cells_across_repeated_table_exports": 90040,
+  "remaining_missing_data": [
+    "Unused substitutes have no event-derived performance statistics.",
+    "Rates are undefined when their denominator is zero or unavailable.",
+    "Future/uncovered fixtures retain missing scores and clean-sheet flags; 2026-2027 has events for 100 of 380 scheduled matches.",
+    "Nationality/birth metadata and some sparse raw goalkeeper statistics are unavailable in their current source records.",
+    "Current registry canonicalization changes historical nationality availability; before/after counts are retained in the CSV.",
+    "2024-2025 contains one additional resolved unused-substitute roster row; corresponding extra blanks do not reduce populated value counts.",
+    "Tactical formation and opponent formation remain wholly unavailable in match-info exports; raw formation-player-position arrays are not treated as tactical formation strings."
+  ],
+  "all_null_analytical_columns": [
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2023-2024/team_match/schedule.csv",
+      "column": "formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2023-2024/team_match/schedule.csv",
+      "column": "opponent_formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2024-2025/team_match/schedule.csv",
+      "column": "formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2024-2025/team_match/schedule.csv",
+      "column": "opponent_formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2025-2026/team_match/schedule.csv",
+      "column": "formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2025-2026/team_match/schedule.csv",
+      "column": "opponent_formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2026-2027/team_match/schedule.csv",
+      "column": "formation"
+    },
+    {
+      "file": "data/processed/whoscored/ENG-Premier League/2026-2027/team_match/schedule.csv",
+      "column": "opponent_formation"
+    }
+  ],
+  "source_gap_comparisons_by_reason": {
+    "Regenerated from current master_players registry; missing registry metadata.": 60,
+    "Additional resolved roster rows; populated value count has not decreased.": 470
+  },
+  "details": "docs/whoscored_missing_data_audit.csv",
+  "player_season_team_id_policy": "Latest observed team in the season; statistics remain whole-season player totals."
+}

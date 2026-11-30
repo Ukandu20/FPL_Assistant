@@ -29,6 +29,17 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "whoscored"
 os.environ.setdefault("SOCCERDATA_DIR", str(get_test_soccerdata_dir().resolve()))
 
 
+@pytest.mark.parametrize("schedule_score,expected", [(0, 0), (float("nan"), 2), (None, 2)])
+def test_match_details_score_fallback_preserves_zero(schedule_score, expected):
+    result = ws._extract_match_info_row(
+        payload={"homeScore": 2, "awayScore": 3},
+        schedule_row={"home_score": schedule_score, "away_score": 0},
+        league="ENG-Premier League", season_int=2026, game_id=1,
+    )
+    assert result["home_score"] == expected
+    assert result["away_score"] == 0
+
+
 def _sample_payload() -> dict:
     return json.loads((FIXTURE_DIR / "sample_match_raw.json").read_text(encoding="utf-8"))
 

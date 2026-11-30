@@ -1290,6 +1290,8 @@ def _extract_match_info_row(
 ) -> Dict[str, Any]:
     home = payload.get("home") if isinstance(payload.get("home"), Mapping) else {}
     away = payload.get("away") if isinstance(payload.get("away"), Mapping) else {}
+    home_score = _coerce_int((schedule_row or {}).get("home_score"))
+    away_score = _coerce_int((schedule_row or {}).get("away_score"))
     return {
         "league": league,
         "season": season_int,
@@ -1306,8 +1308,8 @@ def _extract_match_info_row(
         "home_team": (schedule_row or {}).get("home_team") or home.get("name"),
         "away_team_id": (schedule_row or {}).get("away_team_id") or _coerce_int(away.get("teamId")),
         "away_team": (schedule_row or {}).get("away_team") or away.get("name"),
-        "home_score": (schedule_row or {}).get("home_score") or payload.get("homeScore"),
-        "away_score": (schedule_row or {}).get("away_score") or payload.get("awayScore"),
+        "home_score": home_score if home_score is not None else _coerce_int(payload.get("homeScore")),
+        "away_score": away_score if away_score is not None else _coerce_int(payload.get("awayScore")),
         "score": payload.get("score"),
         "home_formation": home.get("formation") or home.get("teamFormation"),
         "away_formation": away.get("formation") or away.get("teamFormation"),

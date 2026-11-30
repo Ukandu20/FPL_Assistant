@@ -11,6 +11,7 @@ from fpl_assistant.providers.whoscored.clean.whoscored_cleaner import (
     _build_team_match,
     _derive_rates,
     _event_aggregates,
+    _enrich_match_context,
     _match_resolution,
     _normalize_events,
     _player_resolution,
@@ -18,6 +19,7 @@ from fpl_assistant.providers.whoscored.clean.whoscored_cleaner import (
     _resolve_player_positions,
     _resolve_raw_season_dir,
     _season_table,
+    _write_table_families,
     _set_piece_roles,
     normalize_season,
     PLAYER_TABLES,
@@ -55,6 +57,68 @@ def test_derive_rates_handles_nullable_denominators():
     result = _derive_rates(frame)["pass_completion_pct"]
     assert result.iloc[0] == 50
     assert result.iloc[1:].isna().all()
+
+
+def test_match_context_recovers_scores_and_metadata_from_details():
+    context = pd.DataFrame([
+        {"provider_match_id": "1", "home_score": None, "away_score": None, "score": None, "status": 1, "venue": None},
+        {"provider_match_id": "2", "home_score": 0, "away_score": 2, "score": "0-2", "status": 1, "venue": "Original"},
+        {"provider_match_id": "3", "home_score": None, "away_score": None, "score": "1 : 0", "status": 1},
+    ])
+    info = pd.DataFrame([
+        {"game_id": 1, "score": "3 : 0", "venue": "Recovered"},
+        {"game_id": 2, "score": "9 : 9", "venue": "Other"},
+        {"game_id": 3, "score": "2-1 (3-2 agg)"},
+    ])
+    events = pd.DataFrame([{"game_id": 1, "type": "End", "period": "PostGame"}])
+    result = _enrich_match_context(context, info, events)
+    assert result["home_score"].tolist() == [3, 0, 1]
+    assert result["away_score"].tolist() == [0, 2, 0]
+    assert result["venue"].iloc[:2].tolist() == ["Recovered", "Original"]
+    assert result["status"].tolist() == ["complete", 1, 1]
+    assert not any(c.endswith(("_x", "_y", "_info")) for c in result)
+
+
+def test_match_context_does_not_treat_annotated_score_as_plain_result():
+    result = _enrich_match_context(
+        pd.DataFrame([{"provider_match_id": "1", "status": 1}]),
+        pd.DataFrame([{"game_id": 1, "score": "2-1 (3-2 agg)"}]),
+        pd.DataFrame(),
+    )
+    assert pd.isna(result.loc[0, "home_score"])
+    assert pd.isna(result.loc[0, "away_score"])
+    assert result.loc[0, "status"] == 1
+
+
+def test_team_missing_scores_preserve_goals_and_nonadditive_metrics():
+    players = pd.DataFrame([
+        {"provider_match_id": "1", "provider_team_id": "13", "goals": 2, "own_goals": 0, "is_man_of_the_match": 1, "_shot_distance_sum": 30, "_shot_distance_count": 2},
+        {"provider_match_id": "1", "provider_team_id": "13", "goals": 1, "own_goals": 0, "is_man_of_the_match": 0, "_shot_distance_sum": 30, "_shot_distance_count": 1},
+        {"provider_match_id": "1", "provider_team_id": "14", "goals": 0, "own_goals": 1, "is_man_of_the_match": 0, "_shot_distance_sum": 0, "_shot_distance_count": 0},
+    ])
+    context = pd.DataFrame([{
+        "provider_match_id": "1", "home_team_id": "ars", "away_team_id": "che",
+        "home_score": float("nan"), "away_score": float("nan"), "league": "ENG-Premier League",
+    }])
+    result = _build_team_match(
+        pd.DataFrame(columns=["game_id", "team_id", "team"]), players,
+        context=context, match_map={"1": "m1"}, team_map={"13": "ars", "14": "che"},
+        team_names={"ars": "ARS", "che": "CHE"}, season="2026-2027", provider_season="2026",
+    ).set_index("team_id")
+    assert result.loc["ars", "goals"] == 4
+    assert result.loc["che", "goals_against"] == 4
+    assert result.loc["ars", "is_man_of_the_match"] == 1
+    assert result.loc["ars", "average_shot_distance"] == 20
+    assert pd.isna(result.loc["che", "average_shot_distance"])
+
+
+def test_season_shot_distance_uses_shot_counts():
+    matches = pd.DataFrame([
+        {"league": "L", "season": "2026-2027", "provider_season": "2026", "team_id": "ars", "match_id": "1", "average_shot_distance": 10., "_shot_distance_sum": 10., "_shot_distance_count": 1},
+        {"league": "L", "season": "2026-2027", "provider_season": "2026", "team_id": "ars", "match_id": "2", "average_shot_distance": 30., "_shot_distance_sum": 90., "_shot_distance_count": 3},
+    ])
+    result = _season_table(matches, player=False, metrics=["average_shot_distance"])
+    assert result.loc[0, "average_shot_distance"] == 25
 
 
 def test_raw_season_directory_prefers_compact_name(tmp_path: Path):
@@ -480,6 +544,22 @@ def test_event_flag_aggregation_batches_preserve_grouped_sums():
             2 if index % 2 == 0 else 1
         )
         assert result.loc[("m1", "p2", "t1"), f"metric_{index}"] == int(index % 3 == 0)
+
+
+def test_assist_join_keeps_zero_for_other_players_in_covered_matches():
+    events = pd.DataFrame([
+        {"provider_player_id": "scorer", "provider_related_player_id": "creator", "type": "Goal", "qualifiers": "[{'type': {'displayName': 'Assisted'}}]"},
+        {"provider_player_id": "creator", "provider_related_player_id": "", "type": "Pass", "qualifiers": "[]"},
+        {"provider_player_id": "other", "provider_related_player_id": "", "type": "Pass", "qualifiers": "[]"},
+    ])
+    for key, value in {"provider_match_id": "m1", "provider_team_id": "t1", "is_successful": True,
+                       "x": 90, "y": 50, "end_x": 95, "end_y": 50, "is_touch": True, "card_type": ""}.items():
+        events[key] = value
+    result, _ = _event_aggregates(events)
+    by_player = result.set_index("provider_player_id")
+    assert by_player.loc["creator", "assists"] == 1
+    assert by_player.loc["scorer", "assists"] == 0
+    assert by_player.loc["other", "assists"] == 0
 
 
 def test_event_aggregation_accepts_empty_preseason_event_set():
@@ -1100,7 +1180,7 @@ def test_normalized_events_get_stable_unique_event_ids():
     assert set(normalized["player_identity_status"]) == {"resolved"}
 
 
-def test_player_season_has_one_row_per_registry_player():
+def test_player_season_has_one_row_per_registry_player(tmp_path: Path):
     frame = pd.DataFrame(
         [
             {
@@ -1108,6 +1188,8 @@ def test_player_season_has_one_row_per_registry_player():
                 "season": "2025-2026",
                 "provider_season": "2025",
                 "match_id": "m1",
+                "team_id": "new-team",
+                "game_date": "2026-03-01",
                 "player_id": "p1",
                 "player": "Player One",
                 "nation": "ENG",
@@ -1122,6 +1204,8 @@ def test_player_season_has_one_row_per_registry_player():
                 "season": "2025-2026",
                 "provider_season": "2025",
                 "match_id": "m2",
+                "team_id": "old-team",
+                "game_date": "2025-08-01",
                 "player_id": "p1",
                 "player": "Player One",
                 "nation": "ENG",
@@ -1140,6 +1224,12 @@ def test_player_season_has_one_row_per_registry_player():
     assert season.loc[0, "matches_played"] == 2
     assert season.loc[0, "minutes"] == 120
     assert season.loc[0, "tackles"] == 3
+    assert season.loc[0, "team_id"] == "new-team"
+    _write_table_families(frame, output_dir=tmp_path, level="season", player=True)
+    for path in (tmp_path / "player_season").glob("*.csv"):
+        exported = pd.read_csv(path)
+        assert len(exported) == 1
+        assert exported.loc[0, "team_id"] == "new-team"
 
 
 def test_positions_preserve_match_role_and_use_minutes_for_primary_position():

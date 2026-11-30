@@ -27,7 +27,7 @@ from fpl_assistant.canonical.identity import normalize_identity_text, stable_can
 
 LOG = logging.getLogger("whoscored.clean")
 PROVIDER = "whoscored"
-PROCESSING_VERSION = "1.8.0"
+PROCESSING_VERSION = "1.8.1"
 EVENT_AGGREGATION_BATCH_SIZE = 16
 
 ROLE_COLUMNS = [
@@ -936,6 +936,29 @@ def _qualifier_flag(series: pd.Series, name: str) -> pd.Series:
     )
 
 
+def _enrich_event_details(work: pd.DataFrame) -> pd.DataFrame:
+    qualifiers = work.get("qualifiers", pd.Series("", index=work.index, dtype="string"))
+    x = pd.to_numeric(work.get("x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    y = pd.to_numeric(work.get("y", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_x = pd.to_numeric(work.get("end_x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_y = pd.to_numeric(work.get("end_y", pd.Series(np.nan, index=work.index)), errors="coerce")
+    is_pass = work["type"].eq("Pass")
+    valid = x.notna() & y.notna() & end_x.notna() & end_y.notna()
+    dx, dy = (end_x - x) * 1.05, (end_y - y) * 0.68
+    work["has_start_coordinates"] = x.notna() & y.notna()
+    work["has_end_coordinates"] = end_x.notna() & end_y.notna()
+    work["pass_distance_m"] = np.sqrt(dx ** 2 + dy ** 2).where(is_pass & valid)
+    work["pass_angle_degrees"] = np.degrees(np.arctan2(dy, dx)).where(is_pass & valid)
+    work["pass_direction"] = pd.Series(np.select([end_x - x > 1, end_x - x < -1], ["forward", "backward"], default="lateral"), index=work.index).where(is_pass & valid)
+    successful_pass = is_pass & work["is_successful"] & valid
+    work["is_progressive_pass"] = successful_pass & ((end_x - x) >= 10)
+    work["is_final_third_entry_pass"] = successful_pass & (x < 66.7) & (end_x >= 66.7)
+    work["is_box_entry_pass"] = successful_pass & ~((x >= 83) & y.between(21, 79)) & (end_x >= 83) & end_y.between(21, 79)
+    for column, qualifier in {"is_cross": "Cross", "is_corner": "CornerTaken", "is_through_ball": "Throughball", "is_long_ball": "Longball", "is_assisted_shot": "Assisted"}.items():
+        work[column] = _qualifier_flag(qualifiers, qualifier) & (work["is_shot_event"] if column == "is_assisted_shot" else is_pass)
+    return work
+
+
 def _normalize_events(
     events: pd.DataFrame,
     *,
@@ -1029,6 +1052,7 @@ def _normalize_events(
         np.where(work["team_id"].eq(work["away_team_id"]), work["home_team_id"], pd.NA),
     )
     work["opponent"] = work["opponent_id"].map(team_names)
+    work = _enrich_event_details(work)
     work["is_home"] = work["team_id"].eq(work["home_team_id"])
     return work
 
@@ -1082,59 +1106,7 @@ def _aggregate_event_flags(
     return work.groupby(keys, dropna=False, sort=False).size().reset_index()[keys]
 
 
-def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    work = events.copy()
-    keys = ["provider_match_id", "provider_player_id", "provider_team_id"]
-    outcome = work["is_successful"]
-    qualifiers = work.get("qualifiers", pd.Series("", index=work.index, dtype="string"))
-    event_type = work["type"]
-    set_piece = work.get(
-        "is_set_piece",
-        pd.Series(False, index=work.index, dtype="bool"),
-    ).fillna(False).astype(bool)
-    set_piece = (
-        set_piece
-        | _qualifier_flag(qualifiers, "SetPiece")
-        | _qualifier_flag(qualifiers, "FromCorner")
-        | _qualifier_flag(qualifiers, "FreekickTaken")
-        | _qualifier_flag(qualifiers, "DirectFreekick")
-        | _qualifier_flag(qualifiers, "Penalty")
-    )
-    blocked_shot = event_type.eq("SavedShot") & _qualifier_flag(qualifiers, "Blocked")
-    own_goal = event_type.eq("Goal") & _qualifier_flag(qualifiers, "OwnGoal")
-    shot = event_type.isin({"Goal", "MissedShots", "SavedShot", "ShotOnPost", "ChanceMissed"}) & ~own_goal
-    normal_goal = event_type.eq("Goal") & ~own_goal
-    pass_event = event_type.eq("Pass")
-    x = pd.to_numeric(work.get("x"), errors="coerce")
-    end_x = pd.to_numeric(work.get("end_x"), errors="coerce")
-    y = pd.to_numeric(work.get("y"), errors="coerce")
-    end_y = pd.to_numeric(work.get("end_y"), errors="coerce")
-    work["_shot_distance"] = np.sqrt(((100 - x) * 1.05) ** 2 + ((50 - y) * 0.68) ** 2).where(shot)
-    big_chance = shot & _qualifier_flag(qualifiers, "BigChance")
-    assisted_shot = shot & _qualifier_flag(qualifiers, "Assisted")
-    cross = pass_event & _qualifier_flag(qualifiers, "Cross")
-    long_ball = pass_event & _qualifier_flag(qualifiers, "Longball")
-    head_pass = pass_event & _qualifier_flag(qualifiers, "HeadPass")
-    through_ball = pass_event & _qualifier_flag(qualifiers, "Throughball")
-    layoff = pass_event & _qualifier_flag(qualifiers, "LayOff")
-    chipped_pass = pass_event & _qualifier_flag(qualifiers, "Chipped")
-    throw_in = pass_event & _qualifier_flag(qualifiers, "ThrowIn")
-    corner = pass_event & _qualifier_flag(qualifiers, "CornerTaken")
-    penalty_context = _qualifier_flag(qualifiers, "Penalty")
-    defensive_action = event_type.isin(
-        {"Tackle", "Interception", "Clearance", "BlockedPass", "BallRecovery", "Save"}
-    )
-    won_possession = (
-        event_type.isin({"BallRecovery", "Interception"})
-        | (event_type.eq("Tackle") & outcome)
-    )
-    lost_possession = (
-        event_type.isin({"Dispossessed", "Error"})
-        | (event_type.isin({"Pass", "TakeOn"}) & ~outcome)
-    )
-    own_penalty_area = (x <= 17) & y.between(21, 79)
-    opponent_penalty_area = (end_x >= 83) & end_y.between(21, 79)
-
+def _infer_carries(work: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     # WhoScored does not emit a distinct Carry event. Infer conservative carries
     # between consecutive on-ball events for the same team. The recipient/current
     # event owns the carry: the prior event's end location is the carry start and
@@ -1148,6 +1120,8 @@ def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
             "provider_player_id": work["provider_player_id"],
             "provider_team_id": work["provider_team_id"],
             "type": work["type"],
+            "event_id": work.get("event_id", pd.Series("", index=work.index)),
+            "period": work.get("period", pd.Series("", index=work.index)),
             "is_successful": work["is_successful"],
             "x": work.get("x"),
             "y": work.get("y"),
@@ -1195,6 +1169,7 @@ def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     same_possession_team = (
         sequence["provider_match_id"].eq(previous["provider_match_id"])
         & sequence["provider_team_id"].eq(previous["provider_team_id"])
+        & sequence["period"].eq(previous["period"])
     )
     previous_pass_ok = ~previous["type"].eq("Pass") | previous["is_successful"].fillna(False)
     current_has_player = sequence["provider_player_id"].ne("")
@@ -1229,6 +1204,80 @@ def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         },
         index=sequence.index,
     ).reindex(work.index).fillna(False)
+    selected = sequence.loc[inferred_carry].copy()
+    carries = work.loc[selected.index].copy()
+    carries["start_event_id"] = previous.loc[selected.index, "event_id"]
+    carries["end_event_id"] = selected["event_id"]
+    carries["x"] = carry_start_x.loc[selected.index]
+    carries["y"] = carry_start_y.loc[selected.index]
+    carries["end_x"] = carry_end_x.loc[selected.index]
+    carries["end_y"] = carry_end_y.loc[selected.index]
+    carries["distance_m"] = carry_distance.loc[selected.index]
+    carries["duration_seconds"] = elapsed.loc[selected.index]
+    carries["is_progressive"] = carry_flags.loc[selected.index, "_progressive_carry"]
+    carries["is_box_entry"] = carry_flags.loc[selected.index, "_box_entry_by_carry"]
+    carries["is_final_third_entry"] = (carries["x"] < 66.7) & (carries["end_x"] >= 66.7)
+    carries["action_source"] = "inferred"
+    carries["event_id"] = "carry:" + carries["start_event_id"].astype(str) + ":" + carries["end_event_id"].astype(str)
+    columns = ["event_id", "start_event_id", "end_event_id", "action_source", "league", "season", "provider", "match_id", "provider_match_id", "game_date", "gameweek", "period", "minute", "second", "team_id", "team", "opponent_id", "player_id", "player", "provider_team_id", "provider_player_id", "x", "y", "end_x", "end_y", "distance_m", "duration_seconds", "is_progressive", "is_final_third_entry", "is_box_entry"]
+    carries = carries.reindex(columns=columns)
+    return carry_flags, carries
+
+
+def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    work = events.copy()
+    keys = ["provider_match_id", "provider_player_id", "provider_team_id"]
+    outcome = work["is_successful"]
+    qualifiers = work.get("qualifiers", pd.Series("", index=work.index, dtype="string"))
+    event_type = work["type"]
+    set_piece = work.get(
+        "is_set_piece",
+        pd.Series(False, index=work.index, dtype="bool"),
+    ).fillna(False).astype(bool)
+    set_piece = (
+        set_piece
+        | _qualifier_flag(qualifiers, "SetPiece")
+        | _qualifier_flag(qualifiers, "FromCorner")
+        | _qualifier_flag(qualifiers, "FreekickTaken")
+        | _qualifier_flag(qualifiers, "DirectFreekick")
+        | _qualifier_flag(qualifiers, "Penalty")
+    )
+    blocked_shot = event_type.eq("SavedShot") & _qualifier_flag(qualifiers, "Blocked")
+    own_goal = event_type.eq("Goal") & _qualifier_flag(qualifiers, "OwnGoal")
+    shot = event_type.isin({"Goal", "MissedShots", "SavedShot", "ShotOnPost", "ChanceMissed"}) & ~own_goal
+    normal_goal = event_type.eq("Goal") & ~own_goal
+    pass_event = event_type.eq("Pass")
+    x = pd.to_numeric(work.get("x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_x = pd.to_numeric(work.get("end_x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    y = pd.to_numeric(work.get("y", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_y = pd.to_numeric(work.get("end_y", pd.Series(np.nan, index=work.index)), errors="coerce")
+    work["_shot_distance"] = np.sqrt(((100 - x) * 1.05) ** 2 + ((50 - y) * 0.68) ** 2).where(shot)
+    big_chance = shot & _qualifier_flag(qualifiers, "BigChance")
+    assisted_shot = shot & _qualifier_flag(qualifiers, "Assisted")
+    cross = pass_event & _qualifier_flag(qualifiers, "Cross")
+    long_ball = pass_event & _qualifier_flag(qualifiers, "Longball")
+    head_pass = pass_event & _qualifier_flag(qualifiers, "HeadPass")
+    through_ball = pass_event & _qualifier_flag(qualifiers, "Throughball")
+    layoff = pass_event & _qualifier_flag(qualifiers, "LayOff")
+    chipped_pass = pass_event & _qualifier_flag(qualifiers, "Chipped")
+    throw_in = pass_event & _qualifier_flag(qualifiers, "ThrowIn")
+    corner = pass_event & _qualifier_flag(qualifiers, "CornerTaken")
+    penalty_context = _qualifier_flag(qualifiers, "Penalty")
+    defensive_action = event_type.isin(
+        {"Tackle", "Interception", "Clearance", "BlockedPass", "BallRecovery", "Save"}
+    )
+    won_possession = (
+        event_type.isin({"BallRecovery", "Interception"})
+        | (event_type.eq("Tackle") & outcome)
+    )
+    lost_possession = (
+        event_type.isin({"Dispossessed", "Error"})
+        | (event_type.isin({"Pass", "TakeOn"}) & ~outcome)
+    )
+    own_penalty_area = (x <= 17) & y.between(21, 79)
+    opponent_penalty_area = (end_x >= 83) & end_y.between(21, 79)
+
+    carry_flags, _ = _infer_carries(work)
     flags: dict[str, pd.Series] = {
         "goals": normal_goal,
         "own_goals": own_goal,
@@ -1397,7 +1446,9 @@ def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         "backward_passes": pass_event & outcome & ((end_x - x) < -1),
     }
     grouped = _aggregate_event_flags(work, keys=keys, flags=flags)
-    distances = work.dropna(subset=["_shot_distance"]).groupby(keys, dropna=False)["_shot_distance"].mean().rename("average_shot_distance").reset_index()
+    distances = work.groupby(keys, dropna=False)["_shot_distance"].agg(
+        average_shot_distance="mean", _shot_distance_sum="sum", _shot_distance_count="count"
+    ).reset_index()
     grouped = grouped.merge(distances, on=keys, how="left")
     pass_distance = np.sqrt(
         ((end_x - x) * 1.05) ** 2 + ((end_y - y) * 0.68) ** 2
@@ -1433,6 +1484,9 @@ def _event_aggregates(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
             .groupby(keys).size().rename("assists").reset_index()
         )
         grouped = grouped.merge(assists, on=keys, how="outer")
+        # Players present in a covered event feed who made no assist have zero
+        # assists; an outer join otherwise leaves them (and scoreless teams) null.
+        grouped["assists"] = grouped["assists"].fillna(0)
     else:
         grouped["assists"] = 0
 
@@ -1504,10 +1558,10 @@ def _set_piece_roles(
         {"Goal", "MissedShots", "SavedShot", "ShotOnPost", "ChanceMissed"}
     )
     is_pass = event_type.isin({"Pass", "OffsidePass"})
-    x = pd.to_numeric(work.get("x"), errors="coerce")
-    y = pd.to_numeric(work.get("y"), errors="coerce")
-    end_x = pd.to_numeric(work.get("end_x"), errors="coerce")
-    end_y = pd.to_numeric(work.get("end_y"), errors="coerce")
+    x = pd.to_numeric(work.get("x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    y = pd.to_numeric(work.get("y", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_x = pd.to_numeric(work.get("end_x", pd.Series(np.nan, index=work.index)), errors="coerce")
+    end_y = pd.to_numeric(work.get("end_y", pd.Series(np.nan, index=work.index)), errors="coerce")
     throw_length_metres = np.sqrt(
         ((end_x - x) * 1.05) ** 2 + ((end_y - y) * 0.68) ** 2
     )
@@ -2224,6 +2278,62 @@ def _build_player_match(
     return roster
 
 
+def _enrich_match_context(
+    context: pd.DataFrame, match_info: pd.DataFrame, events: pd.DataFrame
+) -> pd.DataFrame:
+    """Fill schedule gaps from match details without discarding valid values."""
+    work = context.copy()
+    fields = [
+        "home_score", "away_score", "score", "venue", "referee", "attendance",
+        "home_formation", "away_formation", "has_events",
+    ]
+    if not match_info.empty:
+        info = match_info.copy()
+        info["provider_match_id"] = info["game_id"].map(_provider_id)
+        info = info.drop_duplicates("provider_match_id").set_index("provider_match_id")
+        for field in fields:
+            if field not in info:
+                continue
+            fallback = work["provider_match_id"].map(info[field])
+            if field in work:
+                work[field] = work[field].replace(r"^\s*$", np.nan, regex=True).fillna(fallback)
+            else:
+                work[field] = fallback
+    # Native match details can expose only a score string (e.g. "3 : 0").
+    # Require a plain scoreline; aggregate/penalty annotations need separate handling.
+    for source in (context, match_info):
+        if "score" not in source:
+            continue
+        scores = source["score"].astype("string").str.extract(r"^\s*(\d+)\s*[-:–]\s*(\d+)\s*$")
+        if source is match_info:
+            ids = source["game_id"].map(_provider_id)
+            scores.index = ids
+            scores = scores.loc[~scores.index.duplicated()]
+        for column, position in (("home_score", 0), ("away_score", 1)):
+            parsed = pd.to_numeric(scores[position], errors="coerce")
+            if source is match_info:
+                parsed = work["provider_match_id"].map(parsed)
+            work[column] = pd.to_numeric(
+                work.get(column, pd.Series(np.nan, index=work.index)), errors="coerce"
+            ).fillna(parsed)
+    # A cached schedule may still say scheduled even when the full event feed
+    # contains the postgame marker. Scores alone do not prove completion.
+    if {"game_id", "type", "period"} <= set(events):
+        finished = events.loc[
+            events["type"].eq("End") & events["period"].eq("PostGame"), "game_id"
+        ].map(_provider_id)
+        if "status" not in work:
+            work["status"] = pd.NA
+        work["status"] = work["status"].astype("object")
+        work.loc[work["provider_match_id"].isin(finished), "status"] = "complete"
+    home = pd.to_numeric(work.get("home_score"), errors="coerce")
+    away = pd.to_numeric(work.get("away_score"), errors="coerce")
+    if isinstance(home, pd.Series) and isinstance(away, pd.Series):
+        score = home.astype("Int64").astype("string") + "-" + away.astype("Int64").astype("string")
+        work["score"] = work.get("score", pd.Series(pd.NA, index=work.index)).fillna(score)
+    return work
+
+
 def _build_team_match(
     team_stats_wide: pd.DataFrame,
     player_match: pd.DataFrame,
@@ -2347,6 +2457,22 @@ def _build_team_match(
         axis=1,
     )
 
+    # Non-additive player metrics need explicit team aggregation; excluding
+    # them from additive sums must not silently leave exported columns empty.
+    team_keys = ["provider_match_id", "provider_team_id"]
+    if "is_man_of_the_match" in player_match:
+        awards = player_match.groupby(team_keys)["is_man_of_the_match"].max()
+        work["is_man_of_the_match"] = pd.MultiIndex.from_frame(work[team_keys]).map(awards)
+    distance_source = event_metrics if event_metrics is not None and not event_metrics.empty else player_match
+    distance_columns = ["_shot_distance_sum", "_shot_distance_count"]
+    if set(distance_columns) <= set(distance_source):
+        totals = distance_source.groupby(team_keys)[distance_columns].sum(min_count=1)
+        for column in distance_columns:
+            work[column] = pd.MultiIndex.from_frame(work[team_keys]).map(totals[column])
+        work["average_shot_distance"] = work["_shot_distance_sum"].div(
+            work["_shot_distance_count"].where(work["_shot_distance_count"].gt(0))
+        )
+
     possession_numeric = pd.to_numeric(work.get("possession"), errors="coerce")
     possession_sum = possession_numeric.groupby(work["provider_match_id"]).transform("sum")
     work["possession"] = possession_numeric.where(possession_sum.between(99.0, 101.0))
@@ -2367,8 +2493,21 @@ def _build_team_match(
     work["opponent_formation"] = np.where(work["is_home"], work.get("away_formation"), work.get("home_formation"))
     home_score = pd.to_numeric(work.get("home_score"), errors="coerce")
     away_score = pd.to_numeric(work.get("away_score"), errors="coerce")
-    work["goals"] = np.where(work["is_home"], home_score, away_score)
-    work["goals_against"] = np.where(work["is_home"], away_score, home_score)
+    scored = pd.Series(np.where(work["is_home"], home_score, away_score), index=work.index)
+    # Keep event/player totals if fixture metadata has no score. Opponent own
+    # goals count towards the team's score, but never towards player goals.
+    fallback_goals = _coalesced_metric(work, ["goals"])
+    if "own_goals" in work:
+        opponent_own_goals = pd.MultiIndex.from_frame(
+            work[["provider_match_id", "opponent_id"]].rename(columns={"opponent_id": "team_id"})
+        ).map(work.set_index(["provider_match_id", "team_id"])["own_goals"])
+        fallback_goals = fallback_goals + pd.Series(opponent_own_goals, index=work.index).fillna(0)
+    work["goals"] = scored.fillna(fallback_goals)
+    conceded = pd.Series(np.where(work["is_home"], away_score, home_score), index=work.index)
+    opponent_goals = pd.MultiIndex.from_frame(
+        work[["provider_match_id", "opponent_id"]].rename(columns={"opponent_id": "team_id"})
+    ).map(work.set_index(["provider_match_id", "team_id"])["goals"])
+    work["goals_against"] = conceded.fillna(pd.Series(opponent_goals, index=work.index))
     work["clean_sheets"] = _team_clean_sheets(work)
     opponent_index = pd.MultiIndex.from_frame(
         work[["provider_match_id", "opponent_id"]].rename(
@@ -2540,6 +2679,27 @@ def _season_table(frame: pd.DataFrame, *, player: bool, metrics: list[str]) -> p
         ]
         metadata = grouped[metadata_columns].agg(representative).reset_index()
         out = out.merge(metadata, on=base, how="left", validate="one_to_one")
+        # Season totals retain one row per player, including after a transfer.
+        # Label that row with the latest observed team rather than splitting totals.
+        if "team_id" in work:
+            teams = work.loc[work["team_id"].notna()].copy()
+            teams["_team_date"] = pd.to_datetime(
+                teams.get("kickoff_utc", pd.Series(pd.NaT, index=teams.index)),
+                errors="coerce", utc=True,
+            ).fillna(pd.to_datetime(
+                teams.get("game_date", pd.Series(pd.NaT, index=teams.index)),
+                errors="coerce", utc=True,
+            ))
+            teams["_team_gameweek"] = pd.to_numeric(
+                teams.get("gameweek", pd.Series(np.nan, index=teams.index)), errors="coerce"
+            )
+            latest = teams.sort_values(
+                ["_team_date", "_team_gameweek", "match_id", "team_id"],
+                kind="stable", na_position="first",
+            ).drop_duplicates(base, keep="last")
+            out = out.merge(latest[base + ["team_id"]], on=base, how="left", validate="one_to_one")
+        else:
+            out["team_id"] = pd.NA
         if "primary_position" in out:
             primary = out["primary_position"].astype("string")
         else:
@@ -2564,6 +2724,14 @@ def _season_table(frame: pd.DataFrame, *, player: bool, metrics: list[str]) -> p
     for metric in numeric_metrics:
         if metric in NON_SUM_METRICS and metric not in RATE_DEFINITIONS:
             out[metric] = grouped[metric].mean().to_numpy()
+    if "average_shot_distance" in metrics and {"_shot_distance_sum", "_shot_distance_count"} <= set(work):
+        distances = grouped[["_shot_distance_sum", "_shot_distance_count"]].sum(min_count=1)
+        distances["average_shot_distance"] = distances["_shot_distance_sum"].div(
+            distances["_shot_distance_count"].where(distances["_shot_distance_count"].gt(0))
+        )
+        out = out.drop(columns="average_shot_distance", errors="ignore").merge(
+            distances[["average_shot_distance"]].reset_index(), on=base, how="left", validate="one_to_one"
+        )
     out = _derive_rates(out)
     out["provider"] = PROVIDER
     out["processing_version"] = PROCESSING_VERSION
@@ -2595,7 +2763,7 @@ def _write_table_families(
             table_frame = _season_table(frame, player=player, metrics=metrics)
             identity = ["league", "season", "provider_season"]
             identity += [
-                "player_id", "player", "nation", "born", "height", "weight", "position", "primary_position",
+                "player_id", "team_id", "player", "nation", "born", "height", "weight", "position", "primary_position",
                 "fpl_pos", "fpl_position_source", "fpl_position_confidence",
             ] if player else ["team_id"]
             table_frame = _ordered(table_frame, identity + ["matches_played", "matches_covered"] + metrics)
@@ -2751,11 +2919,7 @@ def clean_whoscored_season(
     context = schedule_context.copy()
     context["home"] = context["home_team_id"].map(team_names)
     context["away"] = context["away_team_id"].map(team_names)
-    if not match_info.empty:
-        info = match_info.copy()
-        info["provider_match_id"] = info["game_id"].map(_provider_id)
-        extra = [c for c in ["provider_match_id", "venue", "referee", "attendance", "home_formation", "away_formation", "has_events"] if c in info]
-        context = context.merge(info[extra].drop_duplicates("provider_match_id"), on="provider_match_id", how="left", suffixes=("", "_info"))
+    context = _enrich_match_context(context, match_info, events_raw)
 
     raw_players = player_dictionary[["player_id", "player", "team_id"]].rename(
         columns={
@@ -2884,6 +3048,9 @@ def clean_whoscored_season(
             f"{len(identity_collisions)} WhoScored rows collide on canonical "
             f"(match_id, player_id); review {collision_path}."
         )
+    collision_path = output_dir / "audits" / "player_match_identity_collisions.csv"
+    if collision_path.exists():
+        _atomic_csv(identity_collisions, collision_path)
     team_match = _build_team_match(
         team_stats_wide, player_match, context=context, match_map=match_map,
         event_metrics=event_metrics, team_map=team_map, team_names=team_names,
@@ -2983,6 +3150,10 @@ def clean_whoscored_season(
         event_dir.mkdir(parents=True, exist_ok=True)
         event_path = event_dir / "normalized_events.parquet"
         normalized_events.to_parquet(event_path, index=False)
+        _, inferred_carries = _infer_carries(normalized_events)
+        carry_path = event_dir / "inferred_carries.parquet"
+        inferred_carries.to_parquet(carry_path, index=False)
+        manifest_rows.append({"table": "events/inferred_carries", "path": str(carry_path), "rows": len(inferred_carries), "duplicate_keys": int(inferred_carries["end_event_id"].duplicated().sum()), "sha256": _hash_file(carry_path)})
         manifest_rows.append({"table": "events/normalized_events", "path": str(event_path), "rows": len(normalized_events), "duplicate_keys": int(normalized_events.get("event_id", pd.Series(dtype="object")).duplicated().sum()), "sha256": _hash_file(event_path)})
     event_summary = normalized_events.groupby(["event_bin", "type"], dropna=False).size().rename("event_count").reset_index().sort_values(["event_bin", "event_count"], ascending=[True, False])
     event_summary_path = event_dir / "event_summary.csv"
