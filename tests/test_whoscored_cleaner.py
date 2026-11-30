@@ -9,6 +9,7 @@ from fpl_assistant.providers.whoscored.clean.whoscored_cleaner import (
     _authoritative_fpl_positions,
     _build_schedule_table,
     _build_team_match,
+    _derive_rates,
     _event_aggregates,
     _match_resolution,
     _normalize_events,
@@ -44,6 +45,16 @@ def test_normalize_whoscored_split_season():
     assert normalize_season("2025") == ("2025-2026", "2025")
     assert normalize_season("2025-2026") == ("2025-2026", "2025")
     assert normalize_season("2627") == ("2026-2027", "2026")
+
+
+def test_derive_rates_handles_nullable_denominators():
+    frame = pd.DataFrame({
+        "passes_completed": pd.Series([5, 2, 3, None, 1], dtype="int64[pyarrow]"),
+        "passes_attempted": pd.Series([10, None, 0, 4, -1], dtype="int64[pyarrow]"),
+    })
+    result = _derive_rates(frame)["pass_completion_pct"]
+    assert result.iloc[0] == 50
+    assert result.iloc[1:].isna().all()
 
 
 def test_raw_season_directory_prefers_compact_name(tmp_path: Path):

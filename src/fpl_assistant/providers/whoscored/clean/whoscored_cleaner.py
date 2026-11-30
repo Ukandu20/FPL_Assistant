@@ -1726,7 +1726,7 @@ def _derive_rates(frame: pd.DataFrame) -> pd.DataFrame:
         if {numerator, denominator} <= set(work.columns):
             den = pd.to_numeric(work[denominator], errors="coerce")
             num = pd.to_numeric(work[numerator], errors="coerce")
-            work[target] = np.where(den > 0, multiplier * num / den, np.nan)
+            work[target] = (multiplier * num / den.where(den.gt(0))).where(den.gt(0))
     if {"aerials_total", "aerials_won"} <= set(work.columns):
         work["aerials_lost"] = work["aerials_total"] - work["aerials_won"]
     return work
