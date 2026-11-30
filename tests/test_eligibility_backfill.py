@@ -482,3 +482,20 @@ def test_historical_identity_repair_separates_collided_fpl_elements(colliding_br
     bridges = pd.read_csv(registry / "bridges" / "player_ids.csv", dtype=str)
     assert set(repaired["player_id"]) <= set(master)
     assert bridges["provider_id"].nunique() == 2
+
+
+@pytest.mark.parametrize("team_id", ["", "   ", None, float("nan")])
+def test_historical_identity_publication_rejects_blank_team_ids(tmp_path, team_id):
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    master_path = registry / "master_teams.json"
+    master_path.write_text('{"ce4d980327c7": {"name": "COV"}}', encoding="utf-8")
+    original = master_path.read_bytes()
+    with pytest.raises(ValueError, match="blank team IDs"):
+        _resolve_and_publish_historical_identities(
+            "2026-2027", raw_players=pd.DataFrame(),
+            fpl=pd.DataFrame([{"team": "COV", "team_id": team_id}]),
+            registry_root=registry, code_registry={},
+        )
+    assert master_path.read_bytes() == original
+    assert list(registry.iterdir()) == [master_path]

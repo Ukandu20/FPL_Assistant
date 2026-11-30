@@ -148,6 +148,11 @@ def _resolve_and_publish_historical_identities(
     league: str = "ENG-Premier League",
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Resolve stable FPL codes and publish any missing canonical identities."""
+    if "team_id" not in fpl:
+        raise ValueError(f"{season}: historical FPL publication requires team_id")
+    team_ids = fpl["team_id"].astype("string").str.strip()
+    if (team_ids.isna() | team_ids.eq("")).any():
+        raise ValueError(f"{season}: historical FPL publication has blank team IDs")
     master_path = registry_root / "master_players.json"
     master_fpl_path = registry_root / "master_fpl.json"
     master_teams_path = registry_root / "master_teams.json"
